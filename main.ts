@@ -36,7 +36,6 @@ const STEP_WEIGHT_BPS = 1000n; // at most 10% of equity per bar
 const MAX_SLIPPAGE_BPS = 200; // 2% from the latest close
 const TRADED = ['NVDAX', 'TSLAX'];
 const MIN_NOTIONAL = 1_000_000n; // 1 USDC, in quote units
-const QUOTE_SCALE = 1_000_000n; // quote units per USDC
 
 interface SymState {
   closes: number[]; // closes in USDC, oldest first (capped)
@@ -74,6 +73,11 @@ await runBars({
     const orders: OrderInput[] = [];
     const equity = state.equity;
     if (equity <= 0n) return [];
+    // Cash the orders of this reply have already spoken for: the harness only
+    // funds a reply's buys from the cash held when deciding, so size the
+    // second asset against what the first one leaves, never the same cash
+    // twice (an over-sized second buy would come back insufficient_cash).
+    let cashLeft = state.cash;
 
     for (const symbol of TRADED) {
       const st = syms.get(symbol)!;
@@ -128,12 +132,14 @@ await runBars({
       if (delta < -step) delta = -step;
 
       if (delta >= MIN_NOTIONAL) {
-        // Buy: cap by cash on hand and by the per-position weight cap.
+        // Buy: cap by the cash this reply still has and by the per-position
+        // weight cap.
         let spend = delta;
-        if (spend > state.cash) spend = state.cash;
+        if (spend > cashLeft) spend = cashLeft;
         const room = state.weightRoom(symbol);
         if (spend > room) spend = room;
         if (spend >= MIN_NOTIONAL) {
+          cashLeft -= spend;
           orders.push({
             side: 'buy',
             symbol,
